@@ -35,6 +35,7 @@
   function modById(id) { return mods().filter(function (m) { return m.id === id; })[0]; }
   function stageOf(m) { return S.content.stages.filter(function (s) { return s.id === m.stage; })[0]; }
   function mp(id, create) { var k = key(id); if (!S.prog.modules[k] && create) S.prog.modules[k] = { status: "started", startedAt: NOW(), pos: 0, answers: {}, first: {}, attempts: 1, timeSec: 0, docs: {}, actions: {} }; return S.prog.modules[k]; }
+  function dueBy() { var d = new Date(NOW()); d.setHours(23, 59, 59, 999); return d.getTime(); } // a postcard is due all of its due day, from the morning
   function isDone(p) { return p && p.status === "done"; }
   function isGold(p) { return isDone(p) && p.postcards && p.postcards.w1 && p.postcards.w1.doneAt; }
 
@@ -280,12 +281,12 @@
   }
   function dueCards() {
     if (!S.content || !S.prog) return [];
-    var out = []; mods().forEach(function (m) { var p = S.prog.modules[key(m.id)]; if (!isDone(p) || !p.postcards) return; ["w1", "w4"].forEach(function (w) { var c = p.postcards[w]; if (c && !c.doneAt && c.dueAt <= NOW() && true) out.push({ m: m, w: w }); }); });
+    var out = []; mods().forEach(function (m) { var p = S.prog.modules[key(m.id)]; if (!isDone(p) || !p.postcards) return; ["w1", "w4"].forEach(function (w) { var c = p.postcards[w]; if (c && !c.doneAt && c.dueAt <= dueBy() && true) out.push({ m: m, w: w }); }); });
     return out;
   }
   function vPostcards() {
     var due = dueCards(), upcoming = [];
-    mods().forEach(function (m) { var p = S.prog.modules[key(m.id)]; if (!isDone(p) || !p.postcards) return; ["w1", "w4"].forEach(function (w) { var c = p.postcards[w]; if (c && !c.doneAt && c.dueAt > NOW()) upcoming.push({ m: m, w: w, at: c.dueAt }); }); });
+    mods().forEach(function (m) { var p = S.prog.modules[key(m.id)]; if (!isDone(p) || !p.postcards) return; ["w1", "w4"].forEach(function (w) { var c = p.postcards[w]; if (c && !c.doneAt && c.dueAt > dueBy()) upcoming.push({ m: m, w: w, at: c.dueAt }); }); });
     upcoming.sort(function (a, b) { return a.at - b.at; });
     show('<div class="view" style="display:flex;flex-direction:column;gap:16px"><div><p class="eyebrow">Postcards home</p><h1>' + (due.length ? due.length + " postcard" + (due.length > 1 ? "s" : "") + " waiting" : "No postcards right now") + '</h1><p class="muted">One week and four weeks after each module, a postcard with two questions. It’s how what you learned sticks.</p></div>' +
       (due.length ? '<div class="stops">' + due.map(function (d) { var st = stageOf(d.m); return '<a class="stop doing" style="--sc:' + st.color + '" href="#pc/' + d.m.id + "/" + d.w + '"><span class="st">' + esc(d.m.id) + '</span><span class="tx"><b>Greetings from ' + esc(d.m.title) + "</b><span>" + (d.w === "w1" ? "Week 1" : "Week 4") + " postcard · 1 min</span></span></a>"; }).join("") + "</div>" : "") +
@@ -378,7 +379,7 @@
   function downloadCSV(data) {
     var rows = [["Name", "Email", "Module", "Title", "Status", "Started", "Finished", "Minutes", "Checkpoint tries", "Best score %", "Signed", "Signed at", "Postcard wk1", "Postcard wk4", "Documents opened"]];
     data.people.forEach(function (pe) { mods().forEach(function (m) { var p = pe.prog && pe.prog.modules[key(m.id)];
-      function pcs(w) { var c = p && p.postcards && p.postcards[w]; return !c ? "" : c.doneAt ? "remembered" : c.firstCorrect !== undefined ? c.firstCorrect + "/" + c.total + " first try" : c.dueAt <= NOW() ? "due" : "due " + fmtDate(c.dueAt); }
+      function pcs(w) { var c = p && p.postcards && p.postcards[w]; return !c ? "" : c.doneAt ? "remembered" : c.firstCorrect !== undefined ? c.firstCorrect + "/" + c.total + " first try" : c.dueAt <= dueBy() ? "due" : "due " + fmtDate(c.dueAt); }
       rows.push([pe.name, pe.email, m.id, m.title, !p ? "not started" : p.status === "done" ? "done" : "in progress", p ? fmtDate(p.startedAt) : "", p && p.completedAt ? fmtDate(p.completedAt) : "", p ? Math.round((p.timeSec || 0) / 60) : "", p ? p.attempts || 1 : "", p && p.best !== undefined ? Math.round(p.best * 100) : "", p && p.signed ? p.signed.name : "", p && p.signed ? fmtDT(p.signed.at) : "", pcs("w1"), pcs("w4"), p && p.docs ? Object.keys(p.docs).join("; ") : ""]); }); });
     var csv = "﻿" + rows.map(function (r) { return r.map(function (c) { c = String(c); return /[",;\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(","); }).join("\r\n");
     var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = "lmc-academy-progress-" + new Date(NOW()).toISOString().slice(0, 10) + ".csv"; document.body.appendChild(a); a.click(); a.remove();
@@ -387,7 +388,7 @@
     var pe = data.people.filter(function (p) { return p.email === email; })[0]; if (!pe) { location.hash = "#admin"; return; }
     var rows = mods().map(function (m) { var p = pe.prog && pe.prog.modules[key(m.id)];
       var cw = 0; if (p && p.first) m.steps.forEach(function (s, i) { var a = p.first[i]; if (a && s.type === "case" && !a.correct && a.conf === 2) cw++; });
-      return "<tr><td><b>" + esc(m.id) + "</b> " + esc(m.title) + "</td><td>" + (!p ? '<span class="pill no">Not started</span>' : isDone(p) ? '<span class="pill ok">Done ' + fmtDate(p.completedAt) + "</span>" : '<span class="pill mid">In progress</span>') + "</td><td>" + (p ? fmtMin(p.timeSec) : "") + "</td><td>" + (p && p.best !== undefined ? Math.round(p.best * 100) + "%" : "") + "</td><td>" + (p ? p.attempts || 1 : "") + "</td><td>" + (cw ? '<span class="pill no">' + cw + "</span>" : "") + "</td><td>" + (p && p.signed ? esc(p.signed.name) + "<br><span class=\"small muted\">" + fmtDT(p.signed.at) + "</span>" : "") + "</td><td>" + (p && p.postcards ? ["w1", "w4"].map(function (w) { var c = p.postcards[w]; return (w === "w1" ? "Wk1: " : "Wk4: ") + (c.doneAt ? "★" : c.firstCorrect !== undefined ? c.firstCorrect + "/" + c.total : c.dueAt <= NOW() ? "due" : fmtDate(c.dueAt)); }).join("<br>") : "") + '</td><td class="small">' + (p && p.docs ? Object.keys(p.docs).map(esc).join("<br>") : "") + "</td></tr>"; }).join("");
+      return "<tr><td><b>" + esc(m.id) + "</b> " + esc(m.title) + "</td><td>" + (!p ? '<span class="pill no">Not started</span>' : isDone(p) ? '<span class="pill ok">Done ' + fmtDate(p.completedAt) + "</span>" : '<span class="pill mid">In progress</span>') + "</td><td>" + (p ? fmtMin(p.timeSec) : "") + "</td><td>" + (p && p.best !== undefined ? Math.round(p.best * 100) + "%" : "") + "</td><td>" + (p ? p.attempts || 1 : "") + "</td><td>" + (cw ? '<span class="pill no">' + cw + "</span>" : "") + "</td><td>" + (p && p.signed ? esc(p.signed.name) + "<br><span class=\"small muted\">" + fmtDT(p.signed.at) + "</span>" : "") + "</td><td>" + (p && p.postcards ? ["w1", "w4"].map(function (w) { var c = p.postcards[w]; return (w === "w1" ? "Wk1: " : "Wk4: ") + (c.doneAt ? "★" : c.firstCorrect !== undefined ? c.firstCorrect + "/" + c.total : c.dueAt <= dueBy() ? "due" : fmtDate(c.dueAt)); }).join("<br>") : "") + '</td><td class="small">' + (p && p.docs ? Object.keys(p.docs).map(esc).join("<br>") : "") + "</td></tr>"; }).join("");
     show(adminTabs("#admin") + '<div class="view btns" style="justify-content:space-between"><div style="display:flex;gap:12px;align-items:center">' + av(pe.name) + "<div><h1>" + esc(pe.name) + '</h1><p class="muted small">' + esc(pe.email) + " · " + esc(pe.role) + (pe.invitedAt ? " · invited " + fmtDate(pe.invitedAt) : "") + '</p></div></div><a class="btn alt small" href="#admin">← Team progress</a></div>' +
       '<dl class="kv view"><dt>Modules done</dt><dd>' + doneCount(pe) + " of " + mods().length + "</dd><dt>Last active</dt><dd>" + (pe.prog ? ago(pe.prog.lastActive) : "Not signed in yet") + '</dd></dl><div class="tablewrap view"><table class="small-table"><thead><tr><th>Module</th><th>Status</th><th>Time</th><th>Best</th><th>Tries</th><th>Certain + wrong</th><th>Signed</th><th>Postcards</th><th>Documents opened</th></tr></thead><tbody>' + rows + "</tbody></table></div>", "#admin");
   }
