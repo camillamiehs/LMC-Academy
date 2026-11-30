@@ -35,6 +35,7 @@ Your Sheet now has two tabs: **Invites** (you're already in it as admin) and **P
 
 - **Sign-in emails and postcard reminders** come from your Google account, with the sender name "LMC Academy". A free Google account can send about 100 a day; Workspace about 1,500.
 - **Postcard reminders** go out once a day at about 8:00 when a postcard is due (set up by `setup`).
+- **Weekly nudge:** every Monday at about 9:00, people who still have modules left and haven't been in for 7 days get one friendly email with their next stop (people invited less than 2 days ago are skipped). The **Last reminder** column in Invites shows when. To pause it: Apps Script → Triggers (alarm clock icon) → delete `sendWeeklyNudges`.
 - **The Progress tab** is readable: one row per person per module, with status, dates, minutes, score, signature, postcards and documents opened. The last column holds the full data the app needs; please don't edit it.
 - **Who sees what:** learners see only their own progress in the app; admins see everyone's. Only people in the Invites tab can sign in. Removing someone there stops their access on their next visit.
 - **Updating content:** I regenerate content.json; you load it again on Admin → Content. Progress is kept.

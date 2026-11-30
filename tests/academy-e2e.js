@@ -123,6 +123,12 @@ function ok(cond, msg) { checks.push((cond ? 'PASS ' : 'FAIL ') + msg); if (!con
 
   /* 7. Eight days later: reminder email, postcard, gold stamp */
   sim.setShift(8 * DAY);
+  const nudged = sim.ctx.sendWeeklyNudges();
+  const nA = sim.outbox.filter(m => m.to === 'amani@example.org' && /Your next stop: 0\.2 Your first week/.test(m.subject));
+  const nG = sim.outbox.filter(m => m.to === 'grace@example.org' && /journey is waiting/.test(m.subject));
+  ok(nudged === 3 && nA.length === 1 && /2 of 20/.test(nA[0].htmlBody) && nG.length === 1, 'Monday nudge: emails everyone inactive for a week with modules left (' + nudged + ')');
+  ok(sim.ctx.sendWeeklyNudges() === 0, 'nobody is nudged twice in the same week');
+  ok(sim.sheets.Invites._rows[0][6] === 'Last reminder', 'Invites sheet has a "Last reminder" column');
   const sent = sim.ctx.sendPostcardReminders();
   const rem = sim.outbox.filter(m => m.to === 'amani@example.org' && /Postcards home/.test(m.subject));
   ok(sent === 1 && rem.length === 1 && /Code of Conduct/.test(rem[0].htmlBody), 'daily job emails a postcard reminder');

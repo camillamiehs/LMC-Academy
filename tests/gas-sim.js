@@ -45,7 +45,7 @@ function makeSim(opts) {
     ContentService: { MimeType: { JSON: 'application/json' }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => opts.owner }) },
-    ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create() {} }) }) }) }) },
+    ScriptApp: { WeekDay: { MONDAY: 'MONDAY' }, getProjectTriggers: () => [], newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create() {} }) }), onWeekDay: () => ({ atHour: () => ({ create() {} }) }) }) }) },
     Logger: { log() {} }
   };
   vm.createContext(ctx);

@@ -7,6 +7,7 @@
  *  - Progress sheet: one row per person per module (readable columns + the full data in the last column).
  *  - The handbook content is a private JSON file in your Google Drive (loaded by an admin in the app).
  *  - Once a day it emails people whose postcards are due.
+ *  - Every Monday it nudges people who still have modules left and haven't been in for a week.
  *
  * Setup (once): Extensions → Apps Script → paste this file → Run "setup" → allow access →
  *   Deploy → New deployment → Web app → Execute as: Me, Who has access: Anyone → Deploy → copy the Web app URL.
@@ -16,7 +17,8 @@ var APP_URL = "https://camillamiehs.github.io/LMC-Academy/"; // where sign-in li
 var APP_NAME = "LMC Academy";
 var LOGIN_MINUTES = 60;          // sign-in links work for 1 hour
 var SESSION_DAYS = 180;          // people stay signed in for ~6 months on a device
-var INVITE_HEADERS = ["Email", "Name", "Role", "Invited at", "Invited by", "Last active"];
+var NUDGE_AFTER_DAYS = 7;        // weekly reminder if someone hasn't been in for this many days
+var INVITE_HEADERS = ["Email", "Name", "Role", "Invited at", "Invited by", "Last active", "Last reminder"];
 var PROGRESS_HEADERS = ["Email", "Name", "Module", "Title", "Status", "Started", "Finished", "Minutes", "Tries", "Best %", "Signed by", "Signed at", "Postcard week 1", "Postcard week 4", "Documents opened", "Updated", "Data"];
 
 /* ---------------- setup ---------------- */
@@ -26,10 +28,13 @@ function setup() {
   props.setProperty("SPREADSHEET_ID", ss.getId());
   if (!props.getProperty("SECRET")) props.setProperty("SECRET", Utilities.getUuid() + Utilities.getUuid());
   var inv = sheet_("Invites", INVITE_HEADERS), prog = sheet_("Progress", PROGRESS_HEADERS);
+  inv.getRange(1, 1, 1, INVITE_HEADERS.length).setValues([INVITE_HEADERS]); // adds new columns to older sheets
   var me = (Session.getEffectiveUser().getEmail() || "").toLowerCase();
   if (me && !findInvite_(me)) inv.appendRow([me, "Camilla", "admin", new Date(), "setup", ""]);
   var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "sendPostcardReminders"; });
   if (!has) ScriptApp.newTrigger("sendPostcardReminders").timeBased().everyDays(1).atHour(8).create();
+  var hasNudge = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "sendWeeklyNudges"; });
+  if (!hasNudge) ScriptApp.newTrigger("sendWeeklyNudges").timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(9).create();
   Logger.log("Setup done. Admin: " + me + ". Now: Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).");
   return "ok";
 }
@@ -88,7 +93,7 @@ function invites_() {
   var sh = sheet_("Invites", INVITE_HEADERS), n = sh.getLastRow();
   if (n < 2) return [];
   return sh.getRange(2, 1, n - 1, INVITE_HEADERS.length).getValues().map(function (r, i) {
-    return { row: i + 2, email: String(r[0]).trim().toLowerCase(), name: String(r[1] || "").trim(), role: String(r[2] || "learner").trim().toLowerCase() === "admin" ? "admin" : "learner", invitedAt: time_(r[3]), lastActive: time_(r[5]) };
+    return { row: i + 2, email: String(r[0]).trim().toLowerCase(), name: String(r[1] || "").trim(), role: String(r[2] || "learner").trim().toLowerCase() === "admin" ? "admin" : "learner", invitedAt: time_(r[3]), lastActive: time_(r[5]), lastNudged: time_(r[6]) };
   }).filter(function (x) { return x.email; });
 }
 function findInvite_(email) { email = String(email || "").trim().toLowerCase(); return invites_().filter(function (i) { return i.email === email; })[0] || null; }
@@ -210,4 +215,29 @@ function sendPostcardReminders() {
         due[email].map(function (t) { return "<li>" + esc_(t) + "</li>"; }).join("") + '</ul><p><a href="' + appUrl_() + '#postcards" style="display:inline-block;background:#E64904;color:#fff;padding:12px 20px;border-radius:999px;text-decoration:none;font-weight:bold">Open my postcards</a></p></div>' });
   });
   return Object.keys(due).length;
+}
+
+/* ---------------- weekly nudge (Mondays) ---------------- */
+function sendWeeklyNudges() {
+  var c = {}; try { c = JSON.parse(contentText_() || "{}"); } catch (e) {}
+  var mods = c.modules || []; if (!mods.length) return 0;
+  var now = Date.now(), week = NUDGE_AFTER_DAYS * 86400000, done = {}, sent = 0, sh = sheet_("Invites", INVITE_HEADERS);
+  progressRows_().rows.forEach(function (r) { if (r.data.status === "done") (done[r.email] = done[r.email] || {})[r.key.replace(/_/g, ".")] = true; });
+  invites_().forEach(function (i) {
+    var d = done[i.email] || {}, n = mods.filter(function (m) { return d[m.id]; }).length;
+    if (n >= mods.length) return;                                   // finished everything
+    if (i.lastActive && now - i.lastActive < week) return;          // was in during the last week
+    if (!i.lastActive && i.invitedAt && now - i.invitedAt < 2 * 86400000) return; // invited less than 2 days ago
+    if (i.lastNudged && now - i.lastNudged < week - 12 * 3600000) return;          // already nudged this week
+    var next = mods.filter(function (m) { return !d[m.id]; })[0];
+    var first = !n;
+    MailApp.sendEmail({ to: i.email, name: APP_NAME, subject: first ? "Your LMC Academy journey is waiting" : "Your next stop: " + next.id + " " + next.title,
+      htmlBody: '<div style="font-family:Arial,sans-serif;font-size:16px;color:#2A1810;max-width:520px"><p>Hi ' + esc_(i.name || "") + ",</p>" +
+        (first ? "<p>Your journey through the Last Mile Climate handbook hasn't started yet. It's " + mods.length + " short modules of 3 to 6 minutes each. 10 minutes now and then is plenty.</p>"
+               : "<p>You've done <b>" + n + " of " + mods.length + "</b> modules. Nice going! Your next stop is <b>" + esc_(next.id + " " + next.title) + "</b>, about " + (next.minutes || 5) + " minutes.</p>") +
+        '<p><a href="' + appUrl_() + '" style="display:inline-block;background:#E64904;color:#fff;padding:12px 20px;border-radius:999px;text-decoration:none;font-weight:bold">' + (first ? "Start the journey" : "Continue the journey") + "</a></p>" +
+        '<p style="color:#8A6A55;font-size:14px">You get this on Mondays when you still have modules left and haven\'t been in for a week. Pamoja!</p></div>' });
+    sh.getRange(i.row, 7).setValue(new Date()); sent++;
+  });
+  return sent;
 }
